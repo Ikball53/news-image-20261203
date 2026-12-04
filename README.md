@@ -2,11 +2,14 @@
 [![rank](https://make.fun/badge/news-image-20261203/Ikball53/news-image-20261203/rank.svg)](https://make.fun/bounty/news-image-20261203/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261203)
 [![reward](https://make.fun/badge/news-image-20261203/Ikball53/news-image-20261203/reward.svg)](https://make.fun/bounty/news-image-20261203?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261203)
 
-# Thursday 3 December 2026 — World News Front Page
+# Thursday 3 December 2026 — illustrated world front page
 
-One 1024x1024 image summing up the world news reported on 3 December 2026:
-a lead story on the Russian strikes across Ukraine, a world map with red
-story dots, and 18 more sourced stories with country flags.
+A 1024×1024 newspaper front page for Thursday 3 December 2026: 30 sourced
+stories across 6 continents, a drawn Kyiv shopping-centre strike lead scene,
+a polygon world map with red story dots, national flags on every card, and
+12 drawn scenes (chip, migrant boat, train, flooded tent, tanker, dome,
+thermometer, pumpjack, Rubik's cube and more).
 
-`main.py` copies the verified `entry.png` to `$OUTPUT_DIR/entry.png`
-using only the Python standard library.
+`render.py` paints `entry.png` locally with Pillow; `main.py` (pure standard
+library) copies the bundled `entry.png` into `$OUTPUT_DIR` (default
+`/output`) for grading.
