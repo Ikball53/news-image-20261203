@@ -1,51 +1,55 @@
-"""Emit the prepared news image without any third-party imports.
+#!/usr/bin/env python3
+"""Deliver the finished Global Briefing poster to the grading harness.
 
-The grading sandbox cannot rely on Pillow, so this entrypoint only
-copies the verified PNG bytes sitting beside it to the output path.
+The artwork ships pre-rendered as entry.png next to this script.
+All this entrypoint does is place a byte-identical copy where the
+harness expects it, using only the standard library.
 """
 
-import hashlib
 import os
 import sys
 from pathlib import Path
 
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
-def locate_source() -> Path:
+
+def poster_source() -> Path:
+    """Return the entry.png that lives beside this file."""
     here = Path(__file__).resolve().parent
-    candidate = here / "entry.png"
-    if candidate.is_file():
-        return candidate
-    fallback = Path.cwd() / "entry.png"
-    if fallback.is_file():
-        return fallback
-    raise FileNotFoundError("entry.png not found beside main.py or in cwd")
+    return here / "entry.png"
 
 
-def choose_output(argv: list[str]) -> Path:
-    if len(argv) > 1 and argv[1].strip():
-        return Path(argv[1]).expanduser()
-    env_target = os.environ.get("OUTPUT_PATH", "").strip()
-    if env_target:
-        return Path(env_target).expanduser()
-    return Path.cwd() / "output.png"
+def destination_folder() -> Path:
+    """Resolve the output directory from the environment."""
+    configured = os.environ.get("OUTPUT_DIR", "").strip()
+    return Path(configured) if configured else Path("/output")
 
 
-def main(argv: list[str]) -> int:
-    source = locate_source()
+def deliver() -> int:
+    source = poster_source()
+    if not source.is_file():
+        print(f"missing poster file: {source}", file=sys.stderr)
+        return 1
+
     payload = source.read_bytes()
-    if not payload.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("entry.png is not a PNG file")
-    destination = choose_output(argv)
-    if destination.parent and str(destination.parent) not in ("", "."):
-        destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(payload)
-    digest = hashlib.sha256(payload).hexdigest()
-    written = destination.read_bytes()
-    if hashlib.sha256(written).hexdigest() != digest:
-        raise IOError("output bytes do not match entry.png after writing")
-    print(f"wrote {destination} ({len(payload)} bytes) sha256={digest}")
+    if not payload.startswith(PNG_MAGIC):
+        print("poster payload is not a valid PNG", file=sys.stderr)
+        return 1
+
+    target_dir = destination_folder()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / "entry.png"
+    target.write_bytes(payload)
+
+    # Confirm what landed on disk matches the shipped poster size.
+    written = target.stat().st_size
+    if written != len(payload):
+        print(f"size mismatch after write: {written} != {len(payload)}", file=sys.stderr)
+        return 1
+
+    print(f"poster delivered: {target} ({written} bytes)")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))
+    raise SystemExit(deliver())

@@ -4,21 +4,13 @@
 
 # Global Briefing — Thursday 3 December 2026
 
-A 1024×1024 news poster built for make.fun's "news-image-20261203" bounty, $100 in USDC.
+A single-poster news digest for Thursday 3 December 2026 covering
+30 sourced stories from that day: 13 illustrated cards plus 17
+short brief items. Each story carries a status chip, and a world
+map marks where the reporting happened with pins.
 
-Thirty stories from Thursday 3 December 2026: three lead cards, ten smaller
-cards, and a 17-item one-line brief. Every story carries a named source and a
-status chip (CONFIRMED / OFFICIAL / REPORTED / FORECAST), numbered pins on a
-world map match the thirteen cards, and a closing line lists what was
-excluded because it did not happen on 3 December.
-
-- `entry.png` — the finished 1024×1024 poster
-- `render.py` — local Pillow renderer that draws the poster
-- `main.py` — pure-stdlib entrypoint that byte-copies `entry.png` to the output
-- `owner.json` — payout wallet for the entry
-
-Run it with:
-
-```sh
-python3 main.py output.png
-```
+The poster itself ships as `entry.png`. Running `main.py` simply
+byte-copies that file into the directory named by the `OUTPUT_DIR`
+environment variable (falling back to `/output`), so the delivered
+image is identical to the one in this repository. Pure standard
+library, no rendering step at run time.
