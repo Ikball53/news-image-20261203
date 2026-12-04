@@ -1,48 +1,35 @@
-#!/usr/bin/env python3
-"""Deliver the illustrated front page for Thursday 3 December 2026.
+"""Deliver the bundled front-page image to the output folder.
 
-The artwork ships beside this script as entry.png. Running the script
-copies those exact bytes into the output folder the grader provides
-(OUTPUT_DIR, falling back to /output), creating the folder first when
-it does not exist yet. Standard library only, by design.
+The artwork ships beside this script as entry.png. At run time we
+place a byte-for-byte copy into the directory named by OUTPUT_DIR,
+falling back to /output when that variable is unset or blank.
+Only the standard library is used, so the script runs anywhere.
 """
 
-import hashlib
 import os
-import pathlib
+import shutil
 import sys
+from pathlib import Path
 
 
-def locate_artwork() -> pathlib.Path:
-    """Return the path of the PNG bundled next to this file."""
-    here = pathlib.Path(__file__).resolve().parent
-    candidate = here / "entry.png"
-    if not candidate.is_file():
-        raise FileNotFoundError(f"bundled artwork missing: {candidate}")
-    return candidate
+def destination_folder():
+    """Return the folder that should receive the image copy."""
+    chosen = os.environ.get("OUTPUT_DIR", "").strip()
+    return Path(chosen) if chosen else Path("/output")
 
 
-def deliver() -> pathlib.Path:
-    """Copy the bundled PNG into OUTPUT_DIR and return its new path."""
-    source = locate_artwork()
-    destination_dir = pathlib.Path(os.environ.get("OUTPUT_DIR", "/output"))
-    destination_dir.mkdir(parents=True, exist_ok=True)
-    destination = destination_dir / "entry.png"
-    payload = source.read_bytes()
-    if not payload.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise OSError(f"bundled artwork is not a PNG: {source}")
-    destination.write_bytes(payload)
-    digest = hashlib.sha256(payload).hexdigest()
-    print(f"wrote {destination} ({len(payload)} bytes, sha256 {digest[:16]}...)")
-    return destination
-
-
-def main() -> int:
-    try:
-        deliver()
-    except (FileNotFoundError, OSError) as problem:
-        print(f"delivery failed: {problem}", file=sys.stderr)
+def main():
+    here = Path(__file__).resolve().parent
+    source = here / "entry.png"
+    if not source.is_file():
+        print(f"missing bundled image: {source}", file=sys.stderr)
         return 1
+    folder = destination_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "entry.png"
+    # copyfile keeps the bytes identical; metadata is not needed.
+    shutil.copyfile(source, target)
+    print(f"wrote {target} ({target.stat().st_size} bytes)")
     return 0
 
 
