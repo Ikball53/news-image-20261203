@@ -1,819 +1,587 @@
-#!/usr/bin/env python3
-"""Paint the Thursday 3 December 2026 front page as entry.png.
+"""Render the 3 December 2026 global briefing poster at 1024x1024.
 
-Everything is drawn with Pillow primitives at twice final size and
-then reduced to 1024x1024, which keeps small type and scene linework
-crisp. No photographs and no external assets are used.
+Local-only Pillow renderer. The shipped entrypoint (main.py) is pure
+stdlib and byte-copies the PNG produced here.
 """
-
-import math
 from pathlib import Path
-
 from PIL import Image, ImageDraw, ImageFont
 
-S = 2
-W = H = 1024
-CREAM = (247, 241, 227)
-PAPER = (255, 252, 244)
-NAVY = (18, 40, 75)
-NAVY2 = (27, 58, 102)
-RED = (193, 39, 45)
-INK = (28, 28, 30)
-GREY = (92, 90, 86)
-LINE = (205, 196, 178)
-GOLD = (201, 148, 42)
-GREEN = (74, 124, 89)
-TEAL = (35, 116, 128)
+S = 2  # supersample factor, downscaled at the end for crisp edges
+W = H = 1024 * S
+OUT = Path(__file__).resolve().parent / "entry.png"
 
-FONT_DIR = "/usr/share/fonts/truetype"
-SERIF_B = f"{FONT_DIR}/noto/NotoSerif-Bold.ttf"
-SERIF = f"{FONT_DIR}/noto/NotoSerif-Regular.ttf"
-COND_B = f"{FONT_DIR}/noto/NotoSans-CondensedBold.ttf"
-COND_SB = f"{FONT_DIR}/noto/NotoSans-CondensedSemiBold.ttf"
-COND = f"{FONT_DIR}/noto/NotoSans-Condensed.ttf"
-SANS_B = f"{FONT_DIR}/noto/NotoSans-Bold.ttf"
-DEJA_SERIF_B = f"{FONT_DIR}/dejavu/DejaVuSerif-Bold.ttf"
-DEJA_SANS_B = f"{FONT_DIR}/dejavu/DejaVuSans-Bold.ttf"
-SANS = f"{FONT_DIR}/noto/NotoSans-Regular.ttf"
+NAVY = (13, 33, 64)
+NAVY2 = (22, 52, 96)
+PAPER = (247, 243, 234)
+CARD = (255, 253, 248)
+INK = (23, 32, 43)
+MUTED = (96, 106, 120)
+LINE = (214, 207, 192)
+RED = (190, 44, 38)
+TEAL = (14, 116, 120)
+AMBER = (214, 138, 24)
+GREEN = (38, 128, 74)
+BLUE = (43, 96, 168)
+PURPLE = (104, 72, 160)
 
-_cache = {}
+SANS = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+SANSB = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+SERIFB = "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf"
 
 
 def font(path, size):
-    key = (path, size)
-    if key not in _cache:
-        _cache[key] = ImageFont.truetype(path, int(size * S))
-    return _cache[key]
+    return ImageFont.truetype(path, int(size * S))
 
 
-img = Image.new("RGB", (W * S, H * S), CREAM)
-d = ImageDraw.Draw(img, "RGBA")
+def rr(d, box, radius, **kw):
+    x0, y0, x1, y1 = box
+    safe = max(0.0, min(radius, (x1 - x0) / 2 - 0.6, (y1 - y0) / 2 - 0.6))
+    d.rounded_rectangle([v * S for v in box], radius=safe * S, **kw)
 
 
-def xy(box):
-    return [v * S for v in box]
+def rect(d, box, **kw):
+    d.rectangle([v * S for v in box], **kw)
 
 
-def rect(box, fill=None, outline=None, width=1):
-    d.rectangle(xy(box), fill=fill, outline=outline, width=int(width * S))
+def ell(d, box, **kw):
+    d.ellipse([v * S for v in box], **kw)
 
 
-def rrect(box, radius, fill=None, outline=None, width=1):
-    d.rounded_rectangle(xy(box), radius=radius * S, fill=fill,
-                        outline=outline, width=int(width * S))
+def poly(d, pts, **kw):
+    d.polygon([(x * S, y * S) for x, y in pts], **kw)
 
 
-def line(points, fill=INK, width=1):
-    d.line([(x * S, y * S) for x, y in points], fill=fill,
-           width=max(1, int(width * S)), joint="curve")
+def line(d, pts, fill, width=2):
+    d.line([(x * S, y * S) for x, y in pts], fill=fill, width=int(width * S))
 
 
-def ellipse(box, fill=None, outline=None, width=1):
-    d.ellipse(xy(box), fill=fill, outline=outline, width=int(width * S))
+def text(d, xy, s, fnt, fill=INK, anchor="la"):
+    d.text((xy[0] * S, xy[1] * S), s, font=fnt, fill=fill, anchor=anchor)
 
 
-def poly(points, fill=None, outline=None, width=1):
-    d.polygon([(x * S, y * S) for x, y in points], fill=fill, outline=outline)
-    if outline and width > 1:
-        line(points + [points[0]], fill=outline, width=width)
-
-
-def arc(box, start, end, fill=INK, width=1):
-    d.arc(xy(box), start, end, fill=fill, width=max(1, int(width * S)))
-
-
-def text(x, y, s, fnt, fill=INK, anchor="la", spacing=2):
-    d.text((x * S, y * S), s, font=fnt, fill=fill, anchor=anchor,
-           spacing=spacing * S)
-
-
-def tw(s, fnt):
+def text_w(d, s, fnt):
     return d.textlength(s, font=fnt) / S
 
 
-def wrap(s, fnt, max_w, max_lines=3):
+def wrap(d, s, fnt, max_w):
     words, rows, cur = s.split(), [], ""
     for word in words:
-        trial = f"{cur} {word}".strip()
-        if tw(trial, fnt) <= max_w or not cur:
+        trial = word if not cur else cur + " " + word
+        if text_w(d, trial, fnt) <= max_w or not cur:
             cur = trial
         else:
             rows.append(cur)
             cur = word
-            if len(rows) == max_lines:
-                break
-    if cur and len(rows) < max_lines:
+    if cur:
         rows.append(cur)
-    return rows[:max_lines]
+    return rows
 
 
-def wrapped(x, y, s, fnt, max_w, leading, fill=INK, max_lines=3):
-    rows = wrap(s, fnt, max_w, max_lines)
+def block(d, x, y, s, fnt, max_w, leading, fill=INK, max_rows=99):
+    rows = wrap(d, s, fnt, max_w)[:max_rows]
     for i, row in enumerate(rows):
-        text(x, y + i * leading, row, fnt, fill)
+        text(d, (x, y + i * leading), row, fnt, fill)
     return y + len(rows) * leading
 
 
-def chip(x, y, label, fill=RED, fg=(255, 255, 255), size=9):
-    fnt = font(COND_B, size)
-    w = tw(label, fnt) + 10
-    rrect((x, y, x + w, y + size + 5), 3, fill=fill)
-    text(x + w / 2, y + 2.5, label, fnt, fg, anchor="ma")
+CHIP_COLORS = {
+    "CONFIRMED": RED,
+    "OFFICIAL": BLUE,
+    "REPORTED": (154, 96, 12),
+    "FORECAST": PURPLE,
+}
+
+
+def chip(d, x, y, label, align_right=False, height=15):
+    fnt = font(SANSB, 8 if height >= 15 else 7)
+    w = text_w(d, label, fnt) + 12
+    if align_right:
+        x -= w
+    rr(d, (x, y, x + w, y + height), height / 2 - 0.5, fill=CHIP_COLORS[label])
+    text(d, (x + w / 2, y + height / 2), label, fnt, (255, 255, 255), anchor="mm")
     return w
 
 
-def badge(cx, cy, number, r=11):
-    ellipse((cx - r, cy - r, cx + r, cy + r), fill=RED,
-            outline=(255, 255, 255), width=1.6)
-    text(cx, cy, str(number), font(COND_B, 12 if number < 10 else 10.5),
+def number_badge(d, cx, cy, n, fill=RED, r=11):
+    ell(d, (cx - r, cy - r, cx + r, cy + r), fill=fill, outline=(255, 255, 255), width=int(2 * S))
+    text(d, (cx, cy + 0.5), str(n), font(SANSB, 11 if n < 10 else 9.5),
          (255, 255, 255), anchor="mm")
 
 
-def status_chip(x_right, y, status):
-    colours = {"CONFIRMED": GREEN, "OFFICIAL": NAVY2,
-               "REPORTED": (166, 106, 24), "CLAIM": RED}
-    fnt = font(COND_B, 7.5)
-    w = tw(status, fnt) + 8
-    rrect((x_right - w, y, x_right, y + 12), 3, fill=colours[status])
-    text(x_right - w / 2, y + 1.8, status, fnt, (255, 255, 255), anchor="ma")
-
-
 # ---------------------------------------------------------------- scenes
-def sky(box, top, bottom):
-    x0, y0, x1, y1 = box
-    steps = 24
-    for i in range(steps):
-        t = i / (steps - 1)
-        c = tuple(int(top[k] + (bottom[k] - top[k]) * t) for k in range(3))
-        rect((x0, y0 + (y1 - y0) * i / steps, x1,
-              y0 + (y1 - y0) * (i + 1) / steps + 1), fill=c)
-
-
-def building(x, y_base, w, h, body, roof=None, windows=(255, 226, 150)):
-    rect((x, y_base - h, x + w, y_base), fill=body)
-    if roof:
-        poly([(x - 2, y_base - h), (x + w / 2, y_base - h - 9),
-              (x + w + 2, y_base - h)], fill=roof)
-    cols = max(2, int(w // 11))
-    rows = max(2, int(h // 13))
-    for c in range(cols):
-        for r in range(rows):
-            wx = x + 4 + c * (w - 8) / max(1, cols - 1) - 2.5
-            wy = y_base - h + 5 + r * (h - 10) / max(1, rows - 1) - 2.5
-            rect((wx, wy, wx + 5, wy + 5), fill=windows)
-
-
-def person(x, y, h=13, colour=INK):
-    ellipse((x - 2.2, y - h, x + 2.2, y - h + 4.4), fill=colour)
-    line([(x, y - h + 4), (x, y - h * 0.42)], colour, 2)
-    line([(x, y - h * 0.42), (x - 3.4, y)], colour, 1.7)
-    line([(x, y - h * 0.42), (x + 3.4, y)], colour, 1.7)
-    line([(x, y - h + 6), (x - 4, y - h * 0.55)], colour, 1.5)
-    line([(x, y - h + 6), (x + 4, y - h * 0.55)], colour, 1.5)
-
-
-def flame(cx, cy, scale=1.0):
-    for dx, hgt, col in ((-7, 20, (232, 116, 32)), (0, 30, (244, 164, 42)),
-                         (7, 17, (220, 72, 34))):
-        poly([(cx + dx * scale - 6 * scale, cy),
-              (cx + dx * scale, cy - hgt * scale),
-              (cx + dx * scale + 6 * scale, cy)], fill=col)
-    ellipse((cx - 5 * scale, cy - 8 * scale, cx + 5 * scale, cy),
-            fill=(255, 214, 92))
-
-
-def smoke(cx, cy, scale=1.0):
-    for dx, dy, r in ((-14, 2, 10), (-4, -7, 13), (8, -4, 11), (17, 3, 8)):
-        ellipse((cx + dx * scale - r * scale, cy + dy * scale - r * scale,
-                 cx + dx * scale + r * scale, cy + dy * scale + r * scale),
-                fill=(86, 88, 94, 205))
-
-
-def drone(cx, cy, scale=1.0):
-    for dx, dy in ((-16, -8), (16, -8), (-16, 8), (16, 8)):
-        line([(cx, cy), (cx + dx * scale, cy + dy * scale)], INK, 2)
-        ellipse((cx + dx * scale - 8 * scale, cy + dy * scale - 2.4 * scale,
-                 cx + dx * scale + 8 * scale, cy + dy * scale + 2.4 * scale),
-                outline=INK, width=1.4)
-    rrect((cx - 10 * scale, cy - 5 * scale, cx + 10 * scale, cy + 5 * scale),
-          4, fill=(44, 48, 56))
-    ellipse((cx - 3 * scale, cy - 3 * scale, cx + 3 * scale, cy + 3 * scale),
-            fill=RED)
-
-
-def scene_kyiv(box):
-    x0, y0, x1, y1 = box
-    sky(box, (154, 178, 205), (232, 222, 198))
-    rect((x0, y1 - 14, x1, y1), fill=(96, 104, 110))
-    building(x0 + 8, y1 - 12, 52, 58, (120, 130, 146), (70, 80, 96))
-    building(x1 - 58, y1 - 12, 50, 66, (108, 118, 136), (64, 74, 90))
-    # shopping mall in the middle
-    mx, mw = x0 + 74, x1 - x0 - 148
-    rect((mx, y1 - 58, mx + mw, y1 - 12), fill=(214, 196, 168))
-    rect((mx - 4, y1 - 64, mx + mw + 4, y1 - 56), fill=NAVY)
-    text(mx + mw / 2, y1 - 63, "OASIS MALL", font(COND_B, 10),
-         (255, 255, 255), anchor="ma")
-    for i in range(6):
-        wx = mx + 8 + i * (mw - 16) / 5
-        rect((wx - 8, y1 - 48, wx + 8, y1 - 26), fill=(126, 168, 190))
-    rect((mx + mw / 2 - 13, y1 - 28, mx + mw / 2 + 13, y1 - 12),
-         fill=(70, 92, 112))
-    smoke(mx + mw * 0.72, y1 - 72, 0.95)
-    flame(mx + mw * 0.72, y1 - 52, 1.05)
-    flame(mx + mw * 0.30, y1 - 50, 0.7)
-    drone(x0 + 108, y0 + 20, 0.95)
-    line([(x0 + 124, y0 + 26), (mx + mw * 0.68, y1 - 66)], RED, 1.6)
-    for px in (mx + 18, mx + 42, mx + mw - 30):
-        person(px, y1 - 3, 12, NAVY)
-
-
-def scene_climate(box):
-    x0, y0, x1, y1 = box
-    sky(box, (250, 205, 150), (252, 238, 210))
-    ellipse((x1 - 58, y0 + 8, x1 - 22, y0 + 44), fill=(246, 168, 44))
-    for a in range(0, 360, 30):
-        r1, r2 = 22, 29
-        cx, cy = x1 - 40, y0 + 26
-        line([(cx + r1 * math.cos(math.radians(a)),
-               cy + r1 * math.sin(math.radians(a))),
-              (cx + r2 * math.cos(math.radians(a)),
-               cy + r2 * math.sin(math.radians(a)))], (232, 140, 32), 2.4)
-    base = y1 - 14
-    line([(x0 + 18, y0 + 12), (x0 + 18, base), (x0 + 190, base)], INK, 1.6)
-    heights = [18, 26, 34, 44, 58]
-    cols = [(120, 168, 190), (110, 160, 150), (226, 190, 90),
-            (232, 140, 60), RED]
-    for i, (hgt, col) in enumerate(zip(heights, cols)):
-        bx = x0 + 30 + i * 34
-        rect((bx, base - hgt, bx + 24, base), fill=col)
-    line([(x0 + 26, base - 14), (x0 + 188, base - 66)], RED, 2.2)
-    text(x0 + 96, y0 + 8, "NOVEMBER HEAT", font(COND_B, 10), RED, anchor="ma")
-    # thermometer
-    tx = x1 - 72
-    rrect((tx - 8, y0 + 46, tx + 8, y1 - 22), 7, fill=(255, 255, 255),
-          outline=INK, width=1.4)
-    rect((tx - 4.5, y0 + 54, tx + 4.5, y1 - 24), fill=RED)
-    ellipse((tx - 10, y1 - 30, tx + 10, y1 - 10), fill=RED, outline=INK, width=1.2)
-    for i in range(4):
-        ty = y0 + 54 + i * 9
-        line([(tx + 6, ty), (tx + 12, ty)], INK, 1.2)
-
-
-def scene_india(box):
-    x0, y0, x1, y1 = box
-    sky(box, (176, 205, 232), (246, 238, 214))
-    cx = x0 + 104
-    base = y1 - 16
-    rect((x0 + 26, base - 34, x0 + 182, base), fill=(232, 218, 192))
-    for i in range(7):
-        px = x0 + 38 + i * 22
-        rect((px, base - 30, px + 7, base - 4), fill=(255, 250, 238))
-    rect((x0 + 20, base - 40, x0 + 188, base - 33), fill=(196, 170, 128))
-    d.pieslice(xy((cx - 38, base - 72, cx + 38, base - 28)), 180, 360,
-               fill=(190, 104, 70))
-    arc((cx - 38, base - 72, cx + 38, base - 28), 180, 360,
-        fill=(150, 80, 54), width=1.6)
-    rect((cx - 40, base - 40, cx + 40, base - 33), fill=(150, 80, 54))
-    line([(cx, base - 64), (cx, base - 78)], INK, 2)
-    poly([(cx, base - 78), (cx + 20, base - 73), (cx, base - 68)],
-         fill=(244, 140, 44))
-    rect((x0 + 14, base, x1 - 14, base + 5), fill=(140, 128, 104))
-    # seat arc
-    sx, sy = x1 - 76, y1 - 18
-    text(sx, y0 + 7, "SEATS 550 → 850", font(DEJA_SANS_B, 9), NAVY, anchor="ma")
-    for row, radius, count in ((0, 26, 9), (1, 40, 13), (2, 54, 17)):
-        for i in range(count):
-            ang = math.radians(195 + 150 * i / (count - 1))
-            px, py = sx + radius * math.cos(ang), sy + radius * math.sin(ang) * 0.82
-            col = RED if row == 2 and i > 11 else (NAVY2 if i % 3 else GOLD)
-            ellipse((px - 3.4, py - 3.4, px + 3.4, py + 3.4), fill=col)
-
-
-def mini_frame(box, top, bottom):
-    sky(box, top, bottom)
-
-
-def scene_us_jobs(box):
-    x0, y0, x1, y1 = box
-    mini_frame(box, (214, 228, 240), (250, 246, 232))
-    base = y1 - 9
-    heights = [34, 30, 27, 22, 16, 10]
-    for i, hgt in enumerate(heights):
-        bx = x0 + 16 + i * 22
-        rect((bx, base - hgt, bx + 15, base),
-             fill=GREEN if i == len(heights) - 1 else NAVY2)
-    line([(x0 + 14, y0 + 12), (x0 + 142, base - 14)], RED, 2)
-    poly([(x0 + 142, base - 14), (x0 + 130, base - 16), (x0 + 138, base - 5)],
-         fill=RED)
-    # briefcase
-    bx, by = x1 - 52, y1 - 30
-    rrect((bx, by, bx + 40, by + 24), 3, fill=(122, 82, 48), outline=INK, width=1)
-    arc((bx + 11, by - 9, bx + 29, by + 5), 180, 360, fill=INK, width=2)
-    rect((bx, by + 10, bx + 40, by + 13), fill=GOLD)
-
-
-def scene_eu_visa(box):
-    x0, y0, x1, y1 = box
-    mini_frame(box, (28, 58, 120), (66, 104, 168))
-    cx, cy = x0 + 52, (y0 + y1) / 2
-    for i in range(12):
-        ang = math.radians(i * 30 - 90)
-        px, py = cx + 21 * math.cos(ang), cy + 21 * math.sin(ang)
-        ellipse((px - 3.6, py - 3.6, px + 3.6, py + 3.6), fill=(255, 204, 0))
-    # passport + stamp
-    px = x0 + 96
-    rrect((px, y0 + 8, px + 44, y1 - 8), 3, fill=(24, 44, 92),
-          outline=(255, 255, 255), width=1.2)
-    ellipse((px + 13, y0 + 15, px + 31, y0 + 33), outline=GOLD, width=1.6)
-    text(px + 22, y1 - 20, "VISA", font(COND_B, 9), (255, 255, 255), anchor="ma")
-    line([(x1 - 44, y1 - 8), (x1 - 16, y0 + 10)], RED, 4)
-    ellipse((x1 - 48, y1 - 18, x1 - 34, y1 - 4), outline=RED, width=2.4)
-
-
-def scene_chip(box):
-    x0, y0, x1, y1 = box
-    mini_frame(box, (226, 232, 238), (250, 248, 240))
-    for i in range(4):
-        px = x0 + 14 + i * 18
-        rect((px, y0 + 16, px + 8, y1 - 10), fill=(196, 190, 176))
-    poly([(x0 + 8, y0 + 16), (x0 + 44, y0 + 5), (x0 + 80, y0 + 16)],
-         fill=(150, 142, 126))
-    cx, cy = x0 + 126, (y0 + y1) / 2 + 2
-    for i in range(-2, 3):
-        line([(cx + i * 10, cy - 24), (cx + i * 10, cy - 32)], GOLD, 2.4)
-        line([(cx + i * 10, cy + 24), (cx + i * 10, cy + 32)], GOLD, 2.4)
-        line([(cx - 24, cy + i * 10), (cx - 32, cy + i * 10)], GOLD, 2.4)
-        line([(cx + 24, cy + i * 10), (cx + 32, cy + i * 10)], GOLD, 2.4)
-    rrect((cx - 24, cy - 24, cx + 24, cy + 24), 4, fill=(28, 34, 44))
-    rrect((cx - 13, cy - 13, cx + 13, cy + 13), 3, fill=GREEN)
-    text(cx, cy, "AI", font(COND_B, 13), (255, 255, 255), anchor="mm")
-    ellipse((x1 - 42, y0 + 8, x1 - 12, y0 + 38), outline=RED, width=3)
-    line([(x1 - 16, y0 + 34), (x1 - 4, y0 + 48)], RED, 3.4)
-
-
-def tent(x, y_base, w, h, colour):
-    poly([(x, y_base), (x + w / 2, y_base - h), (x + w, y_base)], fill=colour)
-    poly([(x + w / 2 - 6, y_base), (x + w / 2, y_base - h * 0.55),
-          (x + w / 2 + 6, y_base)], fill=(60, 56, 50))
-
-
-def waves(box, y_top, colour=(62, 128, 168)):
-    x0, _, x1, y1 = box
-    rect((x0, y_top, x1, y1), fill=colour)
-    for row in range(3):
-        pts = []
-        for px in range(int(x0), int(x1) + 1, 8):
-            pts.append((px, y_top + 5 + row * 8 +
-                        2.4 * math.sin((px - x0) / 13 + row)))
-        line(pts, (210, 236, 248), 1.6)
-
-
-def rain(box, count=26):
-    x0, y0, x1, y1 = box
-    for i in range(count):
-        px = x0 + 8 + (i * 37) % max(20, int(x1 - x0 - 16))
-        py = y0 + 5 + (i * 23) % max(16, int(y1 - y0 - 26))
-        line([(px, py), (px - 4, py + 9)], (90, 140, 190), 1.4)
-
-
-def scene_gaza(box):
-    x0, y0, x1, y1 = box
-    mini_frame(box, (150, 164, 182), (214, 220, 224))
-    rain(box, 30)
-    tent(x0 + 14, y1 - 18, 52, 30, (226, 220, 204))
-    tent(x0 + 72, y1 - 16, 60, 36, (204, 196, 178))
-    tent(x0 + 138, y1 - 18, 50, 28, (232, 226, 210))
-    waves(box, y1 - 18)
-    person(x1 - 22, y1 - 4, 15, NAVY)
-
-
-def scene_nepal(box):
-    x0, y0, x1, y1 = box
-    mini_frame(box, (176, 208, 234), (240, 244, 238))
-    poly([(x0 + 6, y1 - 16), (x0 + 62, y0 + 8), (x0 + 118, y1 - 16)],
-         fill=(104, 126, 148))
-    poly([(x0 + 44, y0 + 26), (x0 + 62, y0 + 8), (x0 + 82, y0 + 27),
-          (x0 + 70, y0 + 22), (x0 + 60, y0 + 30), (x0 + 52, y0 + 22)],
-         fill=(255, 255, 255))
-    poly([(x0 + 92, y1 - 16), (x0 + 138, y0 + 20), (x1 - 8, y1 - 16)],
-         fill=(86, 116, 104))
-    waves(box, y1 - 16, (74, 142, 178))
-    for i in range(5):
-        px = x1 - 52 + i * 10
-        rect((px, y1 - 27, px + 4, y1 - 17), fill=(255, 250, 238))
-        flame(px + 2, y1 - 27, 0.28)
-
-
-def scene_kim(box):
-    x0, y0, x1, y1 = box
-    mini_frame(box, (188, 212, 232), (244, 238, 222))
-    # port crane
-    line([(x0 + 22, y1 - 12), (x0 + 22, y0 + 10), (x0 + 76, y0 + 10)],
-         (70, 84, 100), 3)
-    line([(x0 + 64, y0 + 10), (x0 + 64, y0 + 26)], INK, 1.6)
-    rect((x0 + 52, y0 + 26, x0 + 76, y0 + 38), fill=(196, 92, 62))
-    # factory
-    rect((x1 - 58, y1 - 34, x1 - 12, y1 - 12), fill=(150, 160, 170))
-    rect((x1 - 50, y0 + 12, x1 - 40, y1 - 12), fill=(120, 130, 142))
-    smoke(x1 - 45, y0 + 10, 0.55)
-    # armoured train
-    ty = y1 - 26
-    rrect((x0 + 34, ty, x0 + 150, ty + 17), 5, fill=(36, 64, 52))
-    rect((x0 + 34, ty + 12, x0 + 150, ty + 15), fill=GOLD)
-    for i in range(6):
-        rect((x0 + 44 + i * 18, ty + 4, x0 + 56 + i * 18, ty + 10),
-             fill=(255, 226, 150))
-    line([(x0 + 8, y1 - 7), (x1 - 8, y1 - 7)], INK, 2)
-    for i in range(9):
-        px = x0 + 16 + i * 20
-        line([(px, y1 - 10), (px, y1 - 4)], (110, 88, 64), 2)
-
-
-def scene_congo(box):
-    x0, y0, x1, y1 = box
-    mini_frame(box, (196, 222, 196), (246, 240, 214))
-    poly([(x0, y1 - 22), (x0 + 58, y0 + 18), (x0 + 116, y1 - 22)],
-         fill=(92, 138, 96))
-    poly([(x0 + 82, y1 - 20), (x0 + 142, y0 + 26), (x1, y1 - 20)],
-         fill=(74, 120, 84))
-    rect((x0, y1 - 20, x1, y1), fill=(196, 168, 118))
-    pts = [(x0 + 16, y1 - 6), (x0 + 70, y1 - 14), (x0 + 124, y1 - 8),
-           (x1 - 18, y1 - 15)]
-    line(pts, (150, 116, 76), 5)
-    for px, py, col in ((x0 + 42, y1 - 5, RED), (x0 + 78, y1 - 8, NAVY),
-                        (x0 + 112, y1 - 5, (120, 60, 120)),
-                        (x0 + 142, y1 - 9, TEAL)):
-        person(px, py, 16, col)
-        ellipse((px + 5, py - 17, px + 13, py - 9), fill=(226, 196, 150))
-    tent(x1 - 44, y1 - 16, 36, 20, (240, 238, 230))
-
-
-def scene_brazil(box):
-    x0, y0, x1, y1 = box
-    mini_frame(box, (168, 208, 226), (242, 240, 220))
-    building(x0 + 10, y1 - 10, 34, 40, (132, 146, 160))
-    building(x0 + 50, y1 - 10, 30, 50, (112, 128, 146))
-    building(x1 - 44, y1 - 10, 34, 44, (126, 140, 154))
-    rect((x0, y1 - 10, x1, y1), fill=(96, 104, 110))
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2 + 2
-    poly([(cx - 24, cy - 24), (cx + 24, cy - 24), (cx + 24, cy + 4),
-          (cx, cy + 28), (cx - 24, cy + 4)], fill=NAVY,
-         outline=GOLD, width=2)
-    ellipse((cx - 12, cy - 14, cx + 12, cy + 10), fill=(38, 150, 84))
-    poly([(cx, cy - 10), (cx + 9, cy - 2), (cx, cy + 6), (cx - 9, cy - 2)],
-         fill=(255, 210, 60))
-    ellipse((cx - 4, cy - 6, cx + 4, cy + 2), fill=NAVY2)
-
-
-def scene_quake(box):
-    x0, y0, x1, y1 = box
-    mini_frame(box, (188, 220, 236), (238, 242, 228))
-    poly([(x0, y0 + 6), (x0 + 74, y0 + 14), (x0 + 96, y0 + 38),
-          (x0 + 78, y1 - 8), (x0, y1)], fill=(150, 178, 128))
-    waves((x0 + 84, y0, x1, y1), y0 + 26, (84, 156, 196))
-    cx, cy = x0 + 112, y0 + 38
-    for r in (9, 17, 26):
-        ellipse((cx - r, cy - r * 0.72, cx + r, cy + r * 0.72),
-                outline=RED, width=1.8)
-    ellipse((cx - 3, cy - 3, cx + 3, cy + 3), fill=RED)
-    pts = [(x0 + 12, y1 - 12), (x0 + 34, y1 - 12), (x0 + 42, y1 - 26),
-           (x0 + 52, y1 - 4), (x0 + 62, y1 - 20), (x0 + 84, y1 - 12)]
-    line(pts, RED, 2.2)
-    text(x0 + 30, y0 + 8, "M5.3", font(COND_B, 13), RED)
-
-
-def scene_space(box):
-    x0, y0, x1, y1 = box
-    mini_frame(box, (10, 18, 44), (28, 44, 84))
-    for i in range(34):
-        px = x0 + 6 + (i * 53) % int(x1 - x0 - 12)
-        py = y0 + 5 + (i * 29) % int(y1 - y0 - 10)
-        ellipse((px - 1.1, py - 1.1, px + 1.1, py + 1.1),
+def scene(d, kind, x, y, w, h):
+    """Simple flat-shape scene clipped to the given box (approx. by design)."""
+    skies = {
+        "kyiv": (52, 62, 92), "train": (176, 205, 224), "heat": (250, 205, 140),
+        "boat": (150, 198, 220), "parliament": (222, 226, 214),
+        "chart": (220, 232, 244), "chip": (36, 48, 74), "tents": (168, 182, 196),
+        "flood": (188, 214, 226), "space": (16, 24, 52), "visa": (226, 220, 198),
+        "flee": (238, 214, 168), "quake": (214, 222, 200),
+    }
+    rect(d, (x, y, x + w, y + h), fill=skies[kind])
+    cx, base = x + w / 2, y + h
+    if kind == "kyiv":
+        for i, bw in enumerate([0.16, 0.13, 0.18, 0.12, 0.16]):
+            bx = x + w * (0.06 + i * 0.19)
+            bh = h * (0.42 + (i % 3) * 0.14)
+            rect(d, (bx, base - bh, bx + w * bw, base), fill=(24, 30, 48))
+            for r in range(3):
+                for c in range(2):
+                    if (i + r + c) % 3:
+                        rect(d, (bx + 5 + c * 11, base - bh + 7 + r * 13,
+                                 bx + 11 + c * 11, base - bh + 13 + r * 13),
+                             fill=(250, 205, 110))
+        poly(d, [(cx - 26, y + 34), (cx - 6, y + 12), (cx + 2, y + 28),
+                 (cx + 24, y + 14), (cx + 18, y + 36), (cx + 34, y + 44),
+                 (cx, y + 48), (cx - 34, y + 44)], fill=(244, 124, 42))
+        ell(d, (cx - 13, y + 24, cx + 13, y + 46), fill=(255, 196, 64))
+    elif kind == "train":
+        poly(d, [(x, base - h * 0.34), (x + w * 0.3, y + h * 0.24),
+                 (x + w * 0.52, base - h * 0.34)], fill=(112, 150, 132))
+        poly(d, [(x + w * 0.42, base - h * 0.34), (x + w * 0.72, y + h * 0.18),
+                 (x + w, base - h * 0.34)], fill=(88, 128, 112))
+        rect(d, (x, base - h * 0.34, x + w, base), fill=(96, 110, 96))
+        ty = base - h * 0.52
+        rr(d, (x + w * 0.16, ty, x + w * 0.86, ty + h * 0.30), 7, fill=(38, 84, 62))
+        rect(d, (x + w * 0.16, ty + h * 0.20, x + w * 0.86, ty + h * 0.25),
+             fill=(240, 200, 84))
+        for i in range(6):
+            wx = x + w * (0.21 + i * 0.105)
+            rect(d, (wx, ty + 6, wx + w * 0.065, ty + 6 + h * 0.11),
+                 fill=(214, 234, 240))
+        line(d, [(x + 8, base - 8), (x + w - 8, base - 8)], (60, 60, 60), 3)
+        for i in range(9):
+            tx = x + 14 + i * (w - 28) / 8
+            line(d, [(tx, base - 13), (tx, base - 3)], (90, 70, 50), 3)
+    elif kind == "heat":
+        gd = h * 0.84
+        gx = x + w * 0.13
+        ell(d, (gx, y + h * 0.08, gx + gd, y + h * 0.08 + gd),
+             fill=(84, 150, 196))
+        for dx, dy, r in [(0.10, 0.22, 0.20), (0.48, 0.44, 0.26), (0.22, 0.64, 0.15)]:
+            ell(d, (gx + gd * dx, y + h * 0.08 + gd * dy,
+                    gx + gd * (dx + r * 1.5), y + h * 0.08 + gd * (dy + r)),
+                 fill=(96, 168, 96))
+        tx = x + w * 0.68
+        rr(d, (tx, y + h * 0.10, tx + 20, y + h * 0.78), 10, fill=(255, 252, 244),
+           outline=(150, 90, 60), width=int(2 * S))
+        rect(d, (tx + 6, y + h * 0.24, tx + 14, y + h * 0.80), fill=RED)
+        ell(d, (tx - 4, y + h * 0.70, tx + 24, y + h * 0.70 + 28), fill=RED)
+        text(d, (x + w * 0.84, y + h * 0.34), "+2.05°", font(SANSB, 21), RED, anchor="mm")
+        text(d, (x + w * 0.84, y + h * 0.56), "November", font(SANSB, 11),
+             (140, 70, 30), anchor="mm")
+    elif kind == "boat":
+        rect(d, (x, base - h * 0.36, x + w, base), fill=(36, 104, 150))
+        for i in range(5):
+            wy = base - h * 0.30 + i * 7
+            line(d, [(x + 8 + (i % 2) * 16, wy), (x + w * 0.4, wy - 4),
+                     (x + w * 0.7, wy), (x + w - 10, wy - 4)], (170, 216, 238), 2)
+        poly(d, [(cx - w * 0.30, base - h * 0.40), (cx + w * 0.30, base - h * 0.40),
+                 (cx + w * 0.18, base - h * 0.18), (cx - w * 0.18, base - h * 0.18)],
+             fill=(122, 74, 44))
+        line(d, [(cx, base - h * 0.40), (cx, y + h * 0.16)], (80, 56, 36), 3)
+        poly(d, [(cx + 3, y + h * 0.18), (cx + 3, base - h * 0.44),
+                 (cx + w * 0.24, base - h * 0.44)], fill=(250, 246, 232))
+        poly(d, [(cx - 3, y + h * 0.26), (cx - 3, base - h * 0.44),
+                 (cx - w * 0.20, base - h * 0.44)], fill=(236, 224, 196))
+    elif kind == "parliament":
+        rect(d, (x, base - 10, x + w, base), fill=(150, 140, 118))
+        poly(d, [(cx - w * 0.34, y + h * 0.34), (cx, y + h * 0.12),
+                 (cx + w * 0.34, y + h * 0.34)], fill=(168, 92, 52))
+        rect(d, (cx - w * 0.34, y + h * 0.34, cx + w * 0.34, y + h * 0.44),
+             fill=(190, 120, 70))
+        for i in range(6):
+            colx = cx - w * 0.28 + i * w * 0.112
+            rect(d, (colx, y + h * 0.46, colx + w * 0.05, base - 10),
+                 fill=(244, 238, 224))
+    elif kind == "chart":
+        for i in range(4):
+            gy = y + 8 + i * (h - 16) / 3
+            line(d, [(x + 10, gy), (x + w - 10, gy)], (188, 204, 220), 1.4)
+        pts = [(x + w * 0.08, y + h * 0.24), (x + w * 0.32, y + h * 0.38),
+               (x + w * 0.54, y + h * 0.34), (x + w * 0.74, y + h * 0.58),
+               (x + w * 0.92, y + h * 0.78)]
+        line(d, pts, TEAL, 4)
+        for px, py in pts:
+            ell(d, (px - 5, py - 5, px + 5, py + 5), fill=TEAL)
+        text(d, (x + w * 0.30, y + h * 0.72), "181k", font(SANSB, 19), TEAL, anchor="mm")
+    elif kind == "chip":
+        s = min(w, h) * 0.52
+        rr(d, (cx - s / 2, y + h / 2 - s / 2, cx + s / 2, y + h / 2 + s / 2), 8,
+           fill=(24, 140, 84), outline=(140, 230, 180), width=int(2 * S))
+        rr(d, (cx - s * 0.26, y + h / 2 - s * 0.26, cx + s * 0.26,
+               y + h / 2 + s * 0.26), 5, fill=(16, 60, 42))
+        pin = min(9.0, h * 0.20)
+        for i in range(5):
+            t = -s * 0.36 + i * s * 0.18
+            line(d, [(cx + t, y + h / 2 - s / 2), (cx + t, y + h / 2 - s / 2 - pin)],
+                 (200, 210, 220), 3)
+            line(d, [(cx + t, y + h / 2 + s / 2), (cx + t, y + h / 2 + s / 2 + pin)],
+                 (200, 210, 220), 3)
+            line(d, [(cx - s / 2 - pin, y + h / 2 + t), (cx - s / 2, y + h / 2 + t)],
+                 (200, 210, 220), 3)
+            line(d, [(cx + s / 2, y + h / 2 + t), (cx + s / 2 + pin, y + h / 2 + t)],
+                 (200, 210, 220), 3)
+    elif kind == "tents":
+        for i in range(14):
+            rx = x + 8 + i * (w - 16) / 13
+            line(d, [(rx, y + 4), (rx - 6, y + h * 0.42)], (220, 232, 244), 2)
+        rect(d, (x, base - h * 0.20, x + w, base), fill=(96, 124, 150))
+        for i, tx in enumerate([0.10, 0.38, 0.66]):
+            bx = x + w * tx
+            poly(d, [(bx, base - h * 0.16), (bx + w * 0.13, base - h * 0.52),
+                     (bx + w * 0.26, base - h * 0.16)],
+                 fill=[(240, 238, 228), (214, 226, 238), (240, 230, 210)][i])
+            poly(d, [(bx + w * 0.09, base - h * 0.16), (bx + w * 0.13, base - h * 0.36),
+                     (bx + w * 0.17, base - h * 0.16)], fill=(70, 84, 100))
+    elif kind == "flood":
+        poly(d, [(x, base - h * 0.30), (x + w * 0.30, y + h * 0.08),
+                 (x + w * 0.55, base - h * 0.30)], fill=(120, 148, 168))
+        poly(d, [(x + w * 0.38, base - h * 0.30), (x + w * 0.68, y + h * 0.16),
+                 (x + w, base - h * 0.30)], fill=(96, 126, 150))
+        poly(d, [(x + w * 0.24, y + h * 0.24), (x + w * 0.30, y + h * 0.08),
+                 (x + w * 0.37, y + h * 0.24)], fill=(255, 255, 255))
+        rect(d, (x, base - h * 0.30, x + w, base), fill=(64, 132, 178))
+        for i in range(3):
+            wy = base - h * 0.22 + i * 8
+            line(d, [(x + 8, wy), (x + w * 0.35, wy - 4), (x + w * 0.65, wy),
+                     (x + w - 8, wy - 4)], (190, 224, 244), 2)
+    elif kind == "space":
+        for sx, sy in [(0.12, 0.2), (0.3, 0.7), (0.55, 0.15), (0.8, 0.3),
+                       (0.9, 0.75), (0.18, 0.85), (0.68, 0.85)]:
+            ell(d, (x + w * sx, y + h * sy, x + w * sx + 3, y + h * sy + 3),
                 fill=(255, 255, 255))
-    ex, ey = x0 + 46, y1 - 24
-    ellipse((ex - 24, ey - 24, ex + 24, ey + 24), fill=(62, 128, 196))
-    poly([(ex - 16, ey - 14), (ex - 2, ey - 20), (ex + 4, ey - 8),
-          (ex - 6, ey - 2), (ex - 18, ey - 4)], fill=(86, 168, 110))
-    poly([(ex + 2, ey + 4), (ex + 16, ey + 2), (ex + 12, ey + 16),
-          (ex + 2, ey + 14)], fill=(96, 176, 116))
-    jx, jy = x1 - 34, y0 + 28
-    ellipse((jx - 24, jy - 24, jx + 24, jy + 24), fill=(216, 178, 138))
-    for dy, col in ((-14, (196, 150, 110)), (-5, (240, 216, 178)),
-                    (4, (198, 132, 96)), (13, (232, 200, 158))):
-        arc((jx - 23, jy + dy - 6, jx + 23, jy + dy + 6), 0, 180,
-            fill=col, width=4)
-    ellipse((jx + 4, jy + 5, jx + 16, jy + 13), fill=(196, 92, 62))
-    arc((ex - 6, y0 + 2, jx + 16, ey + 16), 205, 338, fill=GOLD, width=1.8)
-    # spacecraft on the arc
-    sx, sy = x0 + 104, y0 + 20
-    rect((sx - 26, sy - 7, sx - 8, sy + 7), fill=(92, 150, 210),
-          outline=(255, 255, 255), width=0.8)
-    rect((sx + 8, sy - 7, sx + 26, sy + 7), fill=(92, 150, 210),
-          outline=(255, 255, 255), width=0.8)
-    rrect((sx - 8, sy - 6, sx + 8, sy + 6), 3, fill=(232, 232, 236))
-    ellipse((sx - 3, sy - 3, sx + 3, sy + 3), fill=GOLD)
+        pd = h * 0.86
+        ell(d, (x + w * 0.07, base - pd - 3, x + w * 0.07 + pd, base - 3),
+            fill=(64, 128, 196))
+        ell(d, (x + w * 0.07 + pd * 0.22, base - pd * 0.78,
+                x + w * 0.07 + pd * 0.62, base - pd * 0.42),
+            fill=(96, 172, 104))
+        bx, by = x + w * 0.66, y + h * 0.34
+        rr(d, (bx - 12, by - 9, bx + 12, by + 9), 3, fill=(226, 230, 236))
+        rect(d, (bx - 44, by - 6, bx - 14, by + 6), fill=(70, 110, 190))
+        rect(d, (bx + 14, by - 6, bx + 44, by + 6), fill=(70, 110, 190))
+        ell(d, (bx - 5, by + 9, bx + 5, by + 19), fill=(250, 190, 70))
+    elif kind == "visa":
+        pw = h * 0.78
+        rr(d, (cx - pw / 2, y + h * 0.08, cx + pw / 2, base - h * 0.08), 5,
+           fill=(32, 62, 120))
+        er = h * 0.17
+        ell(d, (cx - er, y + h * 0.20, cx + er, y + h * 0.20 + er * 2),
+            outline=(240, 204, 110), width=int(2.2 * S))
+        line(d, [(cx - pw * 0.32, y + h * 0.72), (cx + pw * 0.32, y + h * 0.72)],
+             (240, 204, 110), 2.6)
+        line(d, [(cx - pw * 0.22, y + h * 0.84), (cx + pw * 0.22, y + h * 0.84)],
+             (240, 204, 110), 2.6)
+        poly(d, [(x + w * 0.80, y + h * 0.66), (x + w * 0.88, y + h * 0.80),
+                 (x + w * 0.98, y + h * 0.40)], fill=RED)
+    elif kind == "flee":
+        poly(d, [(x, base), (x + w * 0.34, y + h * 0.30), (x + w * 0.62, base)],
+             fill=(168, 140, 92))
+        poly(d, [(x + w * 0.44, base), (x + w * 0.76, y + h * 0.22), (x + w, base)],
+             fill=(140, 116, 76))
+        for i, fx in enumerate([0.30, 0.46, 0.60, 0.72]):
+            px, py = x + w * fx, base - h * (0.30 - i * 0.03)
+            ell(d, (px - 5, py - 22, px + 5, py - 12), fill=(52, 40, 30))
+            line(d, [(px, py - 12), (px, py + 2)], (52, 40, 30), 4)
+            line(d, [(px, py + 2), (px - 7, py + 14)], (52, 40, 30), 3.4)
+            line(d, [(px, py + 2), (px + 8, py + 13)], (52, 40, 30), 3.4)
+            rect(d, (px + 4, py - 16, px + 15, py - 4),
+                 fill=[RED, TEAL, AMBER, BLUE][i])
+    elif kind == "quake":
+        rect(d, (x, base - h * 0.26, x + w, base), fill=(128, 112, 84))
+        for i, bx in enumerate([0.08, 0.34, 0.62]):
+            hx = x + w * bx
+            rect(d, (hx, base - h * 0.58, hx + w * 0.22, base - h * 0.24),
+                 fill=(240, 234, 218))
+            poly(d, [(hx - 4, base - h * 0.58), (hx + w * 0.11, base - h * 0.78),
+                     (hx + w * 0.22 + 4, base - h * 0.58)], fill=(176, 84, 56))
+        line(d, [(x + w * 0.42, base - h * 0.24), (x + w * 0.50, base - h * 0.12),
+                 (x + w * 0.46, base - 2), (x + w * 0.58, base)], (40, 32, 24), 3.4)
+        for r in (16, 28):
+            d.arc([ (cx - r) * S, (y + h * 0.30 - r) * S,
+                    (cx + r) * S, (y + h * 0.30 + r) * S],
+                  start=200, end=340, fill=RED, width=int(3 * S))
 
 
-SCENES = {1: scene_kyiv, 2: scene_climate, 3: scene_india, 4: scene_us_jobs,
-          5: scene_eu_visa, 6: scene_chip, 7: scene_gaza, 8: scene_nepal,
-          9: scene_kim, 10: scene_congo, 11: scene_brazil,
-          12: scene_quake, 13: scene_space}
-
-LARGE = [
-    dict(n=1, chip="4 KILLED · 30+ HURT", kicker="UKRAINE · WAR",
-         head="Drone hits Kyiv mall minutes after the all-clear",
-         body="A Russian drone struck the Obolon Oasis shopping centre in "
-              "daytime near a metro hub — the third straight day of daytime "
-              "strikes on the capital.",
-         why="Civilian sites are being hit even as sirens fall silent.",
-         src="Guardian · Kyiv Independent", status="CONFIRMED"),
-    dict(n=2, chip="+2.05°C IN NOVEMBER", kicker="PLANET · CLIMATE",
-         head="First month ever past 2°C of warming",
-         body="Preliminary Copernicus data put November 2.05°C above "
-              "pre-industrial levels, a threshold no single month had "
-              "crossed before.",
-         why="The Paris 1.5°C guardrail now looks further away than ever.",
-         src="AFP · Guardian", status="CONFIRMED"),
-    dict(n=3, chip="177–65 VOTE", kicker="INDIA · POLITICS",
-         head="Upper house backs a far bigger lower house",
-         body="The bill would lift the seat cap from 550 to 850 before the "
-              "2029 elections; state legislatures must still ratify it.",
-         why="It redraws representation for 1.4 billion people.",
-         src="The Hindu · DD News", status="CONFIRMED"),
+LEADS = [
+    dict(n=1, kind="kyiv", head="Ukraine counts 25 dead from Wednesday strikes",
+         dek="Kyiv tallied the toll on Thursday: the German embassy and "
+             "National Opera were hit, 90+ hurt. A drone then killed 4 at "
+             "the Obolon Oasis mall on Thursday.",
+         why="Why it matters: the war's civilian toll is still climbing daily.",
+         src="BBC / Reuters", status="CONFIRMED"),
+    dict(n=2, kind="train", head="Kim Jong Un ends China visit, heads home by train",
+         dek="North Korea's leader wrapped up a three-day state visit to "
+             "China on Thursday and left by armoured train, Seoul's "
+             "intelligence service reported.",
+         why="Why it matters: Pyongyang is leaning harder on Beijing.",
+         src="Yonhap / NIS", status="REPORTED"),
+    dict(n=3, kind="heat", head="November first month past 2°C of warming",
+         dek="Copernicus data put November at 2.05°C above pre-industrial "
+             "levels — the first single month beyond the 2°C mark, AFP "
+             "reported on Thursday.",
+         why="Why it matters: a symbolic climate line has been crossed.",
+         src="AFP / Copernicus", status="REPORTED"),
 ]
 
-SMALL = [
-    dict(n=4, chip="181,000 FILINGS", kicker="UNITED STATES · JOBS",
-         head="Jobless claims lowest since 1969",
-         body="New filings fell to 181,000, the lowest since May 1969.",
-         src="US Labor Dept.", status="OFFICIAL"),
-    dict(n=5, chip="8-STEP PLAN", kicker="EUROPE · RUSSIA",
-         head="EU agrees plan to curb Russian visas",
-         body="Ministers backed eight steps tightening entry for Russian travellers.",
+CARDS = [
+    dict(n=4, kind="boat", head="Mauritania boat: 224 feared dead",
+         dek="171 alive of ~395 aboard after capsize.",
+         src="BBC / IOM", status="REPORTED"),
+    dict(n=5, kind="parliament", head="India upper house backs bigger parliament",
+         dek="Seats 550 → 850, passed 177–65.",
+         src="The Hindu / DD", status="CONFIRMED"),
+    dict(n=6, kind="chart", head="US jobless claims fall to 181,000",
+         dek="Lowest weekly level since 1969.",
+         src="US Labor Dept", status="OFFICIAL"),
+    dict(n=7, kind="chip", head="Senators grill Nvidia's Huang on China chips",
+         dek="Export controls under Senate questioning.",
+         src="Washington Post", status="CONFIRMED"),
+    dict(n=8, kind="tents", head="Gaza winter storm floods 67 tent camps",
+         dek="4,902 families hit by flooding.",
+         src="Anadolu", status="REPORTED"),
+    dict(n=9, kind="flood", head="Nepal declares 3,915 flood missing dead",
+         dek="Missing from floods now counted as dead.",
+         src="CNN / AP", status="CONFIRMED"),
+    dict(n=10, kind="space", head="Europa Clipper swings past Earth",
+         dek="Flyby 20:14 UTC, ~3,200 km up.",
+         src="NASA", status="OFFICIAL"),
+    dict(n=11, kind="visa", head="EU ministers agree 8-step Russian visa curb",
+         dek="Tighter entry rules in eight steps.",
          src="EU Council", status="OFFICIAL"),
-    dict(n=6, chip="CHINA CHIPS PROBE", kicker="UNITED STATES · TECH",
-         head="Senate grills Nvidia chief Huang",
-         body="Lawmakers pressed him on China sales and alleged chip diversion.",
-         src="US Senate · Wash. Post", status="OFFICIAL"),
-    dict(n=7, chip="4,902 FAMILIES", kicker="GAZA · WINTER STORM",
-         head="Floods swamp 67 tent camps",
-         body="Winter rain inundated camps sheltering displaced families.",
-         src="Anadolu · Save the Children", status="REPORTED"),
-    dict(n=8, chip="3,915 DECLARED DEAD", kicker="NEPAL · FLOODS",
-         head="Flood missing now listed as dead",
-         body="3,292 Nepalis and 623 foreigners from August's glacier floods.",
-         src="CNN · AP", status="CONFIRMED"),
-    dict(n=9, chip="3-DAY VISIT ENDS", kicker="NORTH KOREA · CHINA",
-         head="Kim wraps China trip, train home",
-         body="Tianjin port and a smart factory closed the visit; armoured train departed.",
-         src="AP · Korea Herald", status="CONFIRMED"),
-    dict(n=10, chip="1,725+ FLEE", kicker="DR CONGO · DISPLACEMENT",
-         head="Rebels drive thousands into Burundi",
-         body="More than 1,725 people fled east DR Congo within 72 hours.",
+    dict(n=12, kind="flee", head="1,725+ flee DR Congo rebels to Burundi",
+         dek="New displacement across the border.",
          src="IRC", status="REPORTED"),
-    dict(n=11, chip="SECURITY OVERHAUL", kicker="BRAZIL · POLICING",
-         head="Sweeping security amendment enacted",
-         body="The reform unifies national policing under one framework.",
-         src="Wash. Post · Prensa Latina", status="CONFIRMED"),
-    dict(n=12, chip="M5.3 · NO TSUNAMI", kicker="AUSTRALIA · QUAKE",
-         head="Quake shakes Queensland coast",
-         body="The tremor off Mackay was felt along 1,100 km of coastline.",
+    dict(n=13, kind="quake", head="M5.3 quake shakes Mackay, Australia",
+         dek="No tsunami threat issued.",
          src="Geoscience Australia", status="OFFICIAL"),
-    dict(n=13, chip="20:14 UTC FLYBY", kicker="SPACE · NASA",
-         head="Europa Clipper swings past Earth",
-         body="It passed ~3,200 km off Africa, nine instruments bound for Jupiter.",
-         src="NASA · Wash. Post", status="OFFICIAL"),
 ]
 
 BRIEF = [
-    ("CLIMATE", "UN agency forecasts strongest El Niño since 1950", "WMO"),
-    ("SAUDI", "Houthi missile debris hits Riyadh tower, 4 hurt", "Al-Monitor"),
-    ("EU", "Commission faults Meta over AI scam ads", "EU Comm."),
-    ("DENMARK", "Joins France's nuclear deterrence pact in Paris", "Reuters"),
-    ("HAITI", "Joint force retakes Carrefour power plant", "Wash. Post"),
-    ("US POLICY", "Trump signs bipartisan energy permitting law", "Guardian"),
-    ("ARGENTINA", "BHP & Lundin approve $8.7B copper-gold mine", "BHP"),
-    ("OIL", "Brent crude falls 2.5% to $92.94 on US supply", "Rigzone"),
-    ("MARKETS", "Wall St closes mixed; Nasdaq +0.3%, Dow -0.2%", "Nasdaq"),
-    ("JAPAN", "Yen breaches 161 per dollar; US–Japan FX talks", "Treasury"),
-    ("ISRAEL", "Six MPs back Eisenkot bid to oust Netanyahu", "Anadolu"),
-    ("LEBANON", "Hezbollah supporters clash with army in Beirut", "Guardian"),
-    ("IRAN · CLAIM", "Guards allege Hormuz mine; US sees no proof", "CBS"),
-    ("MALAYSIA", "High court acquits ex-PM Muhyiddin of sedition", "The Star"),
-    ("ETHIOPIA", "Parliament ratifies executive-presidency overhaul", "Wash. Post"),
-    ("CHESS", "World title game 8 drawn; Sindarov leads 5–3", "FIDE"),
-    ("OMAHA", "Warren Buffett dies at 96; pledged 99%+ of ~$158bn", "AP"),
+    ("Saudi Arabia", "Houthi debris hits Riyadh tower, 4 hurt", "Al-Monitor", "REPORTED"),
+    ("West Bank", "Pope condemns church arson attack", "AP", "CONFIRMED"),
+    ("Haiti", "Salvadoran troops deploy against gangs", "France 24", "REPORTED"),
+    ("Sudan", "UN warns famine risk, 19m hungry", "UN", "OFFICIAL"),
+    ("Japan", "Air patrols answer China claims", "SCMP", "REPORTED"),
+    ("Wall Street", "Dow futures slide 208 points", "Investopedia", "REPORTED"),
+    ("Brazil", "Security amendment enacted into law", "Prensa Latina", "OFFICIAL"),
+    ("Climate", "El Niño strongest since 1950 ahead", "WMO", "FORECAST"),
+    ("Japan", "Yen breaches 161 per dollar", "Treasury", "OFFICIAL"),
+    ("Israel", "MPs back Eisenkot leadership bid", "Anadolu", "REPORTED"),
+    ("Lebanon", "Hezbollah supporters clash in Beirut", "Guardian", "REPORTED"),
+    ("Iran", "Hormuz mine claim stays unverified", "CBS", "REPORTED"),
+    ("Malaysia", "Ex-PM Muhyiddin acquitted of sedition", "The Star", "CONFIRMED"),
+    ("Ethiopia", "Parliament backs executive-presidency overhaul", "Wash. Post", "REPORTED"),
+    ("Chess", "Sindarov leads Gukesh 4.5–2.5, game 8 drawn", "FIDE", "OFFICIAL"),
+    ("Oil", "Brent crude falls 2.5% to $92.94", "Rigzone", "REPORTED"),
+    ("Argentina", "BHP/Lundin approve $8.7B copper-gold project", "BHP", "OFFICIAL"),
 ]
 
-NUMBERS = [
-    ("4", "killed in Kyiv mall drone strike", "1"),
-    ("+2.05°C", "November heat vs pre-industrial", "2"),
-    ("550→850", "India lower-house seat cap", "3"),
-    ("181,000", "new US filings, low since May 1969", "4"),
-    ("4,902", "displaced Gaza families flooded", "7"),
-    ("3,915", "Nepal flood missing declared dead", "8"),
-]
-
-
-def masthead():
-    rect((12, 12, 1012, 80), fill=NAVY)
-    rect((12, 80, 1012, 83), fill=RED)
-    text(24, 18, "THE WORLD IN ONE DAY", font(COND_B, 11), GOLD)
-    text(24, 32, "Thursday 3 December 2026", font(SERIF_B, 31),
-         (255, 255, 255))
-    text(1000, 20, "30 SOURCED STORIES", font(COND_B, 13),
-         (255, 255, 255), anchor="ra")
-    text(1000, 37, "13 DRAWN SCENES · 17 IN BRIEF", font(COND_B, 11), GOLD,
-         anchor="ra")
-    text(1000, 54, "Every story dated to this day", font(COND, 10),
-         (198, 210, 228), anchor="ra")
-    sub = ("Kyiv mall drone strike  ·  First month past 2°C  ·  "
-           "India votes to grow parliament  ·  US jobless claims at a 1969 low")
-    text(512, 87, sub, font(COND_SB, 12.5), NAVY, anchor="ma")
-
-
-def numbers_strip():
-    y0, y1 = 108, 150
-    rect((12, y0, 1012, y1), fill=PAPER, outline=LINE, width=1)
-    text(20, y0 + 3, "THE DAY IN NUMBERS", font(COND_B, 8.5), RED)
-    col_w = 1000 / 6
-    for i, (value, label, ref) in enumerate(NUMBERS):
-        x = 12 + i * col_w
-        if i:
-            line([(x, y0 + 6), (x, y1 - 6)], LINE, 1)
-        fnt = font(DEJA_SERIF_B, 16 if len(value) < 8 else 14.5)
-        text(x + 10, y0 + 13, value, fnt, NAVY)
-        text(x + 12 + tw(value, fnt), y0 + 13, ref, font(COND_B, 9), RED)
-        wrapped(x + 10, y0 + 34, label, font(COND, 9), col_w - 18, 10,
-                GREY, max_lines=1)
-
-
-def large_card(x, y, w, h, story):
-    rect((x, y, x + w, y + h), fill=PAPER, outline=LINE, width=1)
-    scene_box = (x + 6, y + 6, x + w - 6, y + 92)
-    SCENES[story["n"]](scene_box)
-    rect(scene_box, outline=(0, 0, 0, 60), width=1)
-    badge(x + 20, y + 20, story["n"], 12)
-    chip(x + w - 6 - (tw(story["chip"], font(COND_B, 9)) + 10), y + 76,
-         story["chip"])
-    cy = y + 97
-    text(x + 10, cy, story["kicker"], font(COND_B, 9.5), RED)
-    cy += 13
-    cy = wrapped(x + 10, cy, story["head"], font(COND_B, 16.5), w - 20, 17,
-                 INK, max_lines=2)
-    cy += 2
-    cy = wrapped(x + 10, cy, story["body"], font(COND, 10.5), w - 20, 12,
-                 (52, 52, 54), max_lines=3)
-    cy += 3
-    text(x + 10, cy, "WHY IT MATTERS:", font(COND_B, 9), NAVY)
-    wrapped(x + 10 + tw("WHY IT MATTERS: ", font(COND_B, 9)), cy,
-            story["why"], font(COND, 10), w - 20 - 86, 11.5,
-            (52, 52, 54), max_lines=2)
-    text(x + 10, y + h - 15, story["src"], font(COND_SB, 9), GREY)
-    status_chip(x + w - 8, y + h - 16, story["status"])
-
-
-def small_card(x, y, w, h, story):
-    rect((x, y, x + w, y + h), fill=PAPER, outline=LINE, width=1)
-    scene_box = (x + 5, y + 5, x + w - 5, y + 70)
-    SCENES[story["n"]](scene_box)
-    rect(scene_box, outline=(0, 0, 0, 60), width=1)
-    badge(x + 16, y + 16, story["n"], 10)
-    chip(x + w - 5 - (tw(story["chip"], font(COND_B, 7.5)) + 10), y + 57,
-         story["chip"], size=7.5)
-    cy = y + 74
-    text(x + 8, cy, story["kicker"], font(COND_B, 8), RED)
-    cy += 11
-    cy = wrapped(x + 8, cy, story["head"], font(COND_B, 12.5), w - 16, 13,
-                 INK, max_lines=2)
-    cy += 1
-    wrapped(x + 8, cy, story["body"], font(COND, 9.5), w - 16, 11,
-            (52, 52, 54), max_lines=3)
-    text(x + 8, y + h - 14, story["src"], font(COND_SB, 8), GREY)
-    status_chip(x + w - 6, y + h - 15, story["status"])
-
-
-# Continent outlines in a 1000x500 equirectangular space, drawn fresh.
+# Simplified continent outlines in (lon, lat) — hand-drawn, recognisable.
 CONTINENTS = [
     # North America
-    [(35, 150), (70, 105), (130, 78), (205, 62), (275, 70), (315, 95),
-     (300, 125), (322, 150), (292, 178), (262, 175), (248, 205),
-     (228, 232), (205, 262), (188, 238), (168, 252), (150, 222),
-     (118, 205), (82, 198), (48, 178)],
+    [(-168, 66), (-150, 70), (-135, 69), (-120, 71), (-105, 68), (-92, 69),
+     (-82, 68), (-78, 62), (-85, 55), (-80, 50), (-70, 45), (-66, 44),
+     (-70, 40), (-74, 38), (-76, 34), (-81, 31), (-81, 25), (-84, 29),
+     (-89, 29), (-94, 29), (-97, 26), (-97, 21), (-94, 17), (-87, 15),
+     (-83, 9), (-78, 7), (-83, 10), (-88, 14), (-92, 15), (-97, 16),
+     (-102, 18), (-105, 21), (-110, 24), (-114, 29), (-117, 33),
+     (-122, 37), (-124, 42), (-124, 47), (-130, 54), (-140, 60),
+     (-155, 60), (-162, 60)],
+    # Greenland
+    [(-58, 64), (-44, 60), (-32, 68), (-22, 70), (-20, 76), (-32, 82),
+     (-52, 80), (-58, 72)],
     # South America
-    [(212, 282), (252, 268), (292, 292), (308, 335), (288, 392),
-     (262, 452), (242, 468), (232, 408), (218, 348), (205, 308)],
-    # Europe
-    [(452, 128), (468, 96), (505, 78), (545, 82), (575, 105), (560, 132),
-     (578, 152), (548, 168), (522, 152), (505, 172), (488, 150),
-     (466, 162), (452, 148)],
+    [(-78, 7), (-72, 11), (-64, 10), (-55, 6), (-50, 0), (-44, -3),
+     (-35, -8), (-39, -14), (-40, -21), (-48, -26), (-52, -33),
+     (-58, -39), (-62, -41), (-65, -45), (-67, -50), (-68, -54),
+     (-71, -54), (-73, -46), (-73, -38), (-71, -30), (-70, -20),
+     (-75, -15), (-79, -8), (-80, -4), (-77, 3)],
     # Africa
-    [(458, 190), (512, 178), (562, 190), (598, 228), (588, 292),
-     (562, 362), (536, 402), (514, 368), (492, 300), (468, 252),
-     (452, 218)],
-    # Asia
-    [(568, 108), (640, 72), (752, 58), (858, 72), (902, 112), (878, 152),
-     (838, 168), (812, 205), (782, 188), (758, 232), (724, 268),
-     (700, 228), (668, 252), (642, 208), (606, 196), (578, 158)],
-    # South-East Asia islands
-    [(712, 282), (758, 268), (798, 288), (782, 314), (736, 316),
-     (708, 302)],
+    [(-17, 15), (-16, 21), (-13, 28), (-9, 32), (-2, 35), (10, 37),
+     (11, 34), (20, 32), (30, 31), (33, 27), (36, 22), (39, 20),
+     (43, 12), (48, 11), (51, 12), (48, 5), (42, -2), (40, -10),
+     (38, -18), (35, -24), (32, -29), (27, -34), (20, -35), (17, -32),
+     (15, -27), (13, -18), (13, -10), (9, -2), (9, 4), (4, 6),
+     (-3, 5), (-8, 5), (-13, 8), (-17, 12)],
+    # Europe
+    [(-9, 37), (-9, 43), (-2, 44), (-1, 46), (-5, 48), (0, 50), (5, 53),
+     (8, 55), (8, 57), (12, 56), (18, 56), (21, 55), (24, 58), (28, 59),
+     (30, 60), (28, 66), (32, 70), (45, 68), (55, 68), (50, 60),
+     (48, 52), (40, 50), (34, 46), (28, 45), (24, 40), (22, 37),
+     (19, 42), (14, 45), (10, 44), (7, 44), (3, 43), (3, 39),
+     (-2, 37), (-6, 36)],
+    # Asia (incl. Arabia, India, SE Asia)
+    [(30, 70), (50, 69), (70, 72), (90, 75), (110, 74), (130, 72),
+     (150, 70), (170, 67), (178, 65), (162, 60), (156, 51), (142, 50),
+     (140, 40), (135, 35), (129, 33), (126, 38), (122, 38), (120, 32),
+     (122, 28), (115, 23), (108, 18), (109, 12), (104, 8), (100, 6),
+     (98, 10), (94, 17), (92, 21), (88, 22), (84, 19), (80, 13),
+     (77, 8), (74, 14), (72, 20), (67, 24), (61, 25), (57, 26),
+     (52, 26), (50, 29), (48, 30), (52, 24), (55, 24), (59, 22),
+     (55, 17), (48, 14), (43, 12), (39, 20), (36, 28), (34, 31),
+     (36, 36), (30, 36), (27, 37), (30, 41), (34, 42), (40, 43),
+     (48, 44), (50, 52), (55, 60), (45, 66)],
+    # Indonesia / Papua blobs
+    [(95, 5), (104, -3), (110, -7), (114, -8), (106, -6), (98, 2)],
+    [(109, 1), (113, 4), (119, 1), (117, -3), (110, -3)],
+    [(131, -1), (141, -3), (147, -7), (142, -8), (133, -4)],
+    # Japan
+    [(130, 31), (134, 34), (138, 36), (141, 40), (142, 44), (140, 42),
+     (137, 37), (132, 33)],
+    # UK
+    [(-5, 50), (-3, 53), (-5, 56), (-3, 58), (-1, 55), (1, 51)],
     # Australia
-    [(806, 338), (862, 322), (902, 348), (910, 392), (872, 424),
-     (820, 416), (796, 380)],
+    [(113, -22), (114, -28), (115, -34), (118, -35), (124, -33),
+     (130, -32), (136, -35), (140, -38), (145, -38), (150, -37),
+     (153, -30), (153, -26), (150, -22), (146, -19), (143, -15),
+     (142, -11), (141, -17), (136, -15), (136, -12), (132, -11),
+     (126, -14), (122, -17), (118, -20)],
+    # New Zealand
+    [(167, -46), (172, -41), (174, -37), (178, -38), (175, -40),
+     (170, -44), (168, -47)],
 ]
 
-# story number -> (lon, lat) pin position
-PINS = {1: (30.5, 50.4), 2: (-25, -38), 3: (78, 21), 4: (-98, 39),
-        5: (10, 50), 6: (-122, 37), 7: (34.3, 31.4), 8: (84, 28),
-        9: (121, 39), 10: (29, -2), 11: (-52, -10), 12: (149, -21),
-        13: (-18, 8)}
+PINS = {1: (31, 50), 2: (127, 40), 3: (-24, 2), 4: (-16, 19), 5: (79, 22),
+        6: (-99, 40), 7: (-76, 39), 8: (34, 31), 9: (84, 28), 10: (-152, -12),
+        11: (5, 50), 12: (24, -3), 13: (149, -21)}
 
 
-def map_panel(x, y, w, h):
-    rect((x, y, x + w, y + h), fill=PAPER, outline=LINE, width=1)
-    rect((x, y, x + w, y + 20), fill=NAVY)
-    text(x + 10, y + 4, "THE DAY ON THE MAP — PINS 1–13",
-         font(COND_B, 11), (255, 255, 255))
-    mx, my, mw, mh = x + 8, y + 26, w - 16, h - 52
-    rect((mx, my, mx + mw, my + mh), fill=(196, 220, 232))
+def draw_map(d, x, y, w, h):
+    rr(d, (x, y, x + w, y + h), 10, fill=(196, 222, 238), outline=LINE, width=int(1.4 * S))
+    # graticule
+    for i in range(1, 6):
+        gx = x + w * i / 6
+        line(d, [(gx, y + 6), (gx, y + h - 6)], (172, 204, 226), 1)
+    for i in range(1, 4):
+        gy = y + h * i / 4
+        line(d, [(x + 6, gy), (x + w - 6, gy)], (172, 204, 226), 1)
+
+    def proj(lon, lat):
+        px = x + (lon + 170) / 350 * w
+        py = y + (78 - lat) / 136 * h
+        return px, py
+
     for shape in CONTINENTS:
-        pts = [(mx + px / 1000 * mw, my + py / 500 * mh) for px, py in shape]
-        poly(pts, fill=(143, 171, 130), outline=(88, 118, 86), width=1.4)
+        pts = [proj(lon, lat) for lon, lat in shape]
+        poly(d, pts, fill=(238, 228, 196), outline=(168, 152, 112))
     for n, (lon, lat) in PINS.items():
-        px = mx + (lon + 180) / 360 * mw
-        py = my + (90 - lat) / 180 * mh
-        r = 8.5
-        ellipse((px - r, py - r, px + r, py + r), fill=RED,
-                outline=(255, 255, 255), width=1.3)
-        text(px, py, str(n), font(COND_B, 8.5 if n < 10 else 7.5),
-             (255, 255, 255), anchor="mm")
-    text(x + 10, y + h - 20,
-         "Pin 2 is global (climate); pin 13 is the Atlantic flyby.",
-         font(COND, 9.5), GREY)
+        px, py = proj(lon, lat)
+        number_badge(d, px, py, n, fill=RED if n <= 3 else NAVY2, r=10)
+    text(d, (x + 10, y + h - 20), "Pins 1–13 match the cards above · 10 = Europa Clipper flyby",
+         font(SANS, 9.5), (52, 78, 104))
 
 
-def brief_panel(x, y, w, h):
-    rect((x, y, x + w, y + h), fill=PAPER, outline=LINE, width=1)
-    rect((x, y, x + w, y + 20), fill=NAVY)
-    text(x + 10, y + 4,
-         "ALSO ON THURSDAY 3 DECEMBER — 17 MORE STORIES · ALL SOURCED",
-         font(COND_B, 11), (255, 255, 255))
-    col_w = (w - 24) / 2
-    row_h = (h - 30) / 9
-    for i, (tag, story, src) in enumerate(BRIEF):
-        col, row = divmod(i, 9)
-        cx = x + 10 + col * (col_w + 4)
-        cy = y + 25 + row * row_h
-        if col:
-            line([(cx - 6, y + 26), (cx - 6, y + h - 6)], LINE, 1)
-        text(cx, cy, tag, font(COND_B, 8), RED)
-        text(cx + col_w - 2, cy, src, font(COND_SB, 8), GREY, anchor="ra")
-        wrapped(cx, cy + 10, story, font(COND, 10), col_w - 2, 11,
-                INK, max_lines=2)
+def main():
+    img = Image.new("RGB", (W, H), PAPER)
+    d = ImageDraw.Draw(img)
 
+    # Masthead
+    rect(d, (0, 0, 1024, 76), fill=NAVY)
+    rect(d, (0, 76, 1024, 80), fill=RED)
+    text(d, (22, 10), "GLOBAL BRIEFING", font(SERIFB, 40), (255, 255, 255))
+    text(d, (24, 54), "One day, thirty stories — every one sourced and status-checked",
+         font(SANS, 12.5), (190, 206, 230))
+    text(d, (1002, 14), "Thursday", font(SANSB, 17), (255, 255, 255), anchor="ra")
+    text(d, (1002, 36), "3 December 2026", font(SANSB, 17), (255, 214, 120), anchor="ra")
+    text(d, (1002, 58), "30 stories · 13 cards + 17 brief", font(SANS, 11),
+         (190, 206, 230), anchor="ra")
 
-def footer():
-    y = 966
-    line([(12, y - 6), (1012, y - 6)], NAVY, 1.4)
-    text(12, y, "EXCLUDED · NOT 3 DEC:", font(COND_B, 9.5), RED)
-    text(12 + tw("EXCLUDED · NOT 3 DEC: ", font(COND_B, 9.5)), y,
-         "2 Dec — Kyiv embassy blast; Mauritania boat capsize; UAE quits "
-         "Sudan Quad; MLB lockout  ·  1 Dec — Estonia border closure; "
-         "India lower-house vote",
-         font(COND, 9.5), GREY)
-    text(12, y + 15,
-         "All 30 stories occurred or broke on Thursday 3 December 2026. "
-         "Scenes are drawn editorial artwork, not photographs.",
-         font(COND_SB, 9.5), NAVY)
-    text(12, y + 30,
-         "CONFIRMED = 2+ outlets  ·  OFFICIAL = agency / official data  ·  "
-         "REPORTED = aid or local tally  ·  CLAIM = unverified allegation",
-         font(COND, 9.5), GREY)
+    # Numbers strip
+    stats = [("25", "dead counted in Ukraine"), ("224", "feared dead off Mauritania"),
+             ("2.05°C", "November warming"), ("181k", "US jobless claims"),
+             ("3,915", "Nepal missing declared dead")]
+    sx = 22
+    for value, label in stats:
+        text(d, (sx, 88), value, font(SANSB, 19), RED)
+        vw = text_w(d, value, font(SANSB, 19))
+        text(d, (sx + vw + 7, 94), label, font(SANS, 11), INK)
+        sx += vw + 14 + text_w(d, label, font(SANS, 11)) + 22
 
+    # Lead cards
+    lead_y, lead_h, gap = 120, 228, 12
+    lead_w = (1024 - 44 - gap * 2) / 3
+    for i, lead in enumerate(LEADS):
+        x = 22 + i * (lead_w + gap)
+        rr(d, (x, lead_y, x + lead_w, lead_y + lead_h), 10, fill=CARD,
+           outline=LINE, width=int(1.4 * S))
+        scene(d, lead["kind"], x + 1, lead_y + 1, lead_w - 2, 82)
+        number_badge(d, x + 18, lead_y + 18, lead["n"], fill=RED, r=12)
+        ty = block(d, x + 13, lead_y + 90, lead["head"], font(SANSB, 16.5),
+                   lead_w - 26, 20, max_rows=2)
+        ty = block(d, x + 13, ty + 3, lead["dek"], font(SANS, 11.3),
+                   lead_w - 26, 14.5, fill=(52, 62, 76), max_rows=4)
+        block(d, x + 13, lead_y + lead_h - 42, lead["why"], font(SANS, 10.3),
+              lead_w - 26, 13, fill=TEAL, max_rows=2)
+        text(d, (x + 13, lead_y + lead_h - 17), lead["src"], font(SANSB, 10), MUTED)
+        chip(d, x + lead_w - 12, lead_y + lead_h - 19, lead["status"], align_right=True)
 
-def build():
-    rect((6, 6, 1018, 1018), outline=NAVY, width=2)
-    masthead()
-    numbers_strip()
-    gap = 8
-    large_w = (1000 - 2 * gap) / 3
-    for i, story in enumerate(LARGE):
-        large_card(12 + i * (large_w + gap), 156, large_w, 196, story)
-    small_w = (1000 - 4 * gap) / 5
-    for row in range(2):
-        for col in range(5):
-            story = SMALL[row * 5 + col]
-            small_card(12 + col * (small_w + gap), 358 + row * 166,
-                       small_w, 160, story)
-    map_panel(12, 690, 336, 262)
-    brief_panel(356, 690, 656, 262)
-    footer()
-    out = Path(__file__).resolve().parent / "entry.png"
-    final = img.resize((W, H), Image.LANCZOS)
-    final.save(out, optimize=True)
-    print(f"wrote {out} {final.size}")
+    # Ten smaller cards, 5 x 2
+    grid_y, card_h = 360, 122
+    card_w = (1024 - 44 - gap * 4) / 5
+    for i, card in enumerate(CARDS):
+        col, row = i % 5, i // 5
+        x = 22 + col * (card_w + gap)
+        y = grid_y + row * (card_h + gap)
+        rr(d, (x, y, x + card_w, y + card_h), 9, fill=CARD,
+           outline=LINE, width=int(1.3 * S))
+        scene(d, card["kind"], x + 1, y + 1, card_w - 2, 40)
+        number_badge(d, x + 15, y + 15, card["n"], fill=NAVY2, r=10.5)
+        ty = block(d, x + 10, y + 46, card["head"], font(SANSB, 11.6),
+                   card_w - 20, 14, max_rows=2)
+        block(d, x + 10, ty + 2, card["dek"], font(SANS, 10.2),
+              card_w - 20, 12.5, fill=(52, 62, 76), max_rows=2)
+        text(d, (x + 10, y + card_h - 15), card["src"], font(SANSB, 8.6), MUTED)
+        chip(d, x + card_w - 9, y + card_h - 17, card["status"], align_right=True)
+
+    # Map (left) + also-today brief (right)
+    bot_y = grid_y + 2 * card_h + gap + 14
+    text(d, (22, bot_y), "WHERE IT HAPPENED", font(SANSB, 13), NAVY)
+    draw_map(d, 22, bot_y + 20, 492, 268)
+
+    bx = 530
+    text(d, (bx, bot_y), "ALSO TODAY — 17 MORE, ONE LINE EACH", font(SANSB, 13), NAVY)
+    rr(d, (bx, bot_y + 20, 1002, bot_y + 288), 10, fill=CARD,
+       outline=LINE, width=int(1.4 * S))
+    ly = bot_y + 30
+    for place, item, src, status in BRIEF:
+        text(d, (bx + 12, ly), "•", font(SANSB, 11), RED)
+        label = f"{place}: "
+        text(d, (bx + 24, ly), label, font(SANSB, 10.6), INK)
+        lw = text_w(d, label, font(SANSB, 10.6))
+        text(d, (bx + 24 + lw, ly), item, font(SANS, 10.6), (40, 50, 64))
+        iw = text_w(d, item, font(SANS, 10.6))
+        src_txt = f"({src})"
+        text(d, (bx + 24 + lw + iw + 6, ly), src_txt, font(SANS, 9.4), MUTED)
+        sw = text_w(d, src_txt, font(SANS, 9.4))
+        chip(d, bx + 24 + lw + iw + 12 + sw, ly + 1, status, height=12)
+        ly += 15.2
+
+    # Excluded line + footer
+    foot_y = bot_y + 300
+    block(d, 22, foot_y,
+          "Not 3 December, so not counted above: Buffett's death was 1 Dec "
+          "(Thursday saw tributes only) · Estonia border closure 1 Dec · "
+          "UAE quit the Sudan Quad 2 Dec · India's lower-house vote was earlier.",
+          font(SANS, 10.4), 980, 13.5, fill=(110, 84, 40), max_rows=2)
+    rect(d, (0, 986, 1024, 1024), fill=NAVY)
+    fx = 22
+    text(d, (fx, 997), "Status chips:", font(SANSB, 11), (255, 255, 255))
+    fx += 86
+    meanings = [("CONFIRMED", "verified by sources"), ("OFFICIAL", "from the authority"),
+                ("REPORTED", "single-source / attributed"),
+                ("FORECAST", "projection, not yet fact")]
+    for label, meaning in meanings:
+        w = chip(d, fx, 996, label)
+        text(d, (fx + w + 6, 998), meaning, font(SANS, 10.5), (205, 218, 238))
+        fx += w + 12 + text_w(d, meaning, font(SANS, 10.5)) + 18
+    text(d, (1002, 998), "3 Dec 2026", font(SANSB, 10.5), (255, 214, 120), anchor="ra")
+
+    img = img.resize((1024, 1024), Image.LANCZOS)
+    img.save(OUT, "PNG", optimize=True)
+    print(f"saved {OUT} {img.size}")
 
 
 if __name__ == "__main__":
-    build()
+    main()
